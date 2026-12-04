@@ -1,0 +1,34 @@
+FROM eclipse-temurin:21-jre-jammy
+
+ARG HIVE_VERSION=4.0.1
+ARG HADOOP_VERSION=3.3.6
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    netcat-openbsd \
+    dos2unix \
+    && rm -rf /var/lib/apt/lists/*
+
+# Descargar Hive
+RUN curl -sL https://archive.apache.org/dist/hive/hive-${HIVE_VERSION}/apache-hive-${HIVE_VERSION}-bin.tar.gz \
+    | tar -xz -C /opt/ && \
+    mv /opt/apache-hive-${HIVE_VERSION}-bin /opt/hive
+
+ENV HIVE_HOME=/opt/hive
+ENV PATH=$HIVE_HOME/bin:$PATH
+
+# Driver JDBC de PostgreSQL
+RUN curl -o $HIVE_HOME/lib/postgresql-42.7.3.jar \
+    https://repo1.maven.org/maven2/org/postgresql/postgresql/42.7.3/postgresql-42.7.3.jar
+
+# Configuración del metastore
+COPY hive-site.xml $HIVE_HOME/conf/hive-site.xml
+COPY entrypoint.sh /entrypoint.sh
+RUN dos2unix /entrypoint.sh && chmod +x /entrypoint.sh
+
+
+
+EXPOSE 9083
+ENTRYPOINT ["/entrypoint.sh"]
+
+

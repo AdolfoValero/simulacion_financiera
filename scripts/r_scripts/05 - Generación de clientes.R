@@ -87,12 +87,12 @@ config <- list(
 producer <- Producer$new(config)
 
 
-#for (week in sample(1:semana_objetivo)){
+for (week in sample(1:semana_objetivo)){
     VIV_SAM<- data.table(NULL)
     FECHAS   <- fecha_base + (week - 1) * 7 + 0:4
     
-    set.seed(2026)
-    NN <- round(2000*1.05^(0.05*week/52))
+    #set.seed(2026)
+    NN <- round(5000*1.05^(0.05*week/52))
     viviendas_seleccionadas <- tabla_ids_nacional %>% slice_sample(n = rbinom(1, NN, 0.8)) %>% pull(IDVIV)
     
     VIV_SAM <- ds_vivs %>% mutate(IDVIV = paste0(CVEGEO,CVE_MZA,ID_DOMICILIO))%>%
@@ -330,6 +330,38 @@ producer <- Producer$new(config)
         
         plazo_meses = sample(PlazosPosibles, n(), replace = TRUE),
         TASA_INTASIG = rbeta(n(), 2, 8) + 0.10, # Tasa base del 10% + variación Beta
+
+        
+        
+        # ==============================================================================
+        # NUEVAS VARIABLES: SALDOS DE CUENTAS Y TARJETAS
+        # ==============================================================================
+        
+        # 1. Saldo Cuenta de Nómina (Liquidez transaccional)
+        # Condicionado a tener al menos una cuenta. Es una fracción de su ingreso mensual 
+        # más su capacidad de ahorro del mes en curso.
+        saldo_tot_CN = case_when(
+          NUM_CUENTAS == 0 ~ 0,
+          TRUE ~ (ingreso_mensual * rbeta(n(), 2, 5)) + pmax(0, capacidad_ahorro)
+        ),
+        
+        # 2. Saldo de Ahorro (Liquidez de reserva)
+        # Condicionado a tener cuenta. El ahorro líquido suele ser una pequeña 
+        # fracción (Beta con sesgo derecho) del Patrimonio Estimado total.
+        saldo_tot_AH = case_when(
+          NUM_CUENTAS == 0 ~ 0,
+          TRUE ~ PATR_EST * rbeta(n(), 1, 10) 
+        ),
+        
+        # 3. Saldo Tarjeta de Crédito (Saldo Deudor)
+        # Condicionado a tener al menos una TC. Representa qué porción de su 
+        # Deuda Total (SAL_TOTDEU) está concentrada en crédito revolvente.
+        saldo_tot_TC = case_when(
+          NUM_TC == 0 ~ 0,
+          TRUE ~ SAL_TOTDEU * rbeta(n(), 2, 4)
+        ),        
+        
+        
         
         
         # ==============================================================================
@@ -370,7 +402,6 @@ producer <- Producer$new(config)
         # Le asignamos a cada cliente a quién le transfiere más dinero. 
         # (Seleccionamos IDs al azar de la misma base para crear la red de conexiones)
         ID_Contacto_Frecuente = sample(1:n(), n(), replace = TRUE),
-        
         
 
         

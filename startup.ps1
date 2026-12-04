@@ -1,5 +1,7 @@
 $ErrorActionPreference = "Stop"
 
+Write-Host "Iniciando el Secuencia-de-Arranque-Inador..." -ForegroundColor Cyan
+
 Write-Host "Starting postgres + kafka..." -ForegroundColor Green
 docker compose up -d postgres kafka
 Start-Sleep -Seconds 5
@@ -19,6 +21,35 @@ while ($attempt -lt $maxAttempts) {
         $attempt++
     }
 }
+
+# ==========================================
+# 🚨 LA NUEVA FASE DE MINIO (S3) 🚨
+# ==========================================
+Write-Host "Starting MinIO (S3 Local)..." -ForegroundColor Green
+docker compose up -d minio
+Start-Sleep -Seconds 3
+
+Write-Host "Waiting for MinIO..." -ForegroundColor Yellow
+$attempt = 0
+while ($attempt -lt $maxAttempts) {
+    try {
+        # Verificamos la salud de la API de MinIO
+        docker compose exec minio curl -sf http://localhost:9000/minio/health/live > $null 2>&1
+        Write-Host "OK MinIO healthy" -ForegroundColor Green
+        break
+    }
+    catch {
+        Write-Host "  MinIO not ready yet..." -ForegroundColor Gray
+        Start-Sleep -Seconds 2
+        $attempt++
+    }
+}
+
+Write-Host "Initializing S3 Buckets (minio_init)..." -ForegroundColor Green
+# No usamos -d aquí porque queremos que el script espere a que termine de crear el bucket
+docker compose up minio_init 
+Write-Host "OK S3 Buckets ready" -ForegroundColor Green
+# ==========================================
 
 Write-Host "Starting hive_metastore..." -ForegroundColor Green
 docker compose up -d hive_metastore
@@ -70,8 +101,8 @@ Write-Host "Starting sql_scheduler..." -ForegroundColor Green
 docker compose up -d sql_scheduler
 
 Write-Host "Starting optional services..." -ForegroundColor Green
-docker compose up -d ml_training ml_produccion r_streaming
+docker compose up -d ml_training ml_produccion r_streaming akhq
 
 Write-Host ""
-Write-Host "All services started. Checking status..." -ForegroundColor Green
+Write-Host "¡El plan ha sido un éxito! Todos los servicios están corriendo." -ForegroundColor Green
 docker compose ps

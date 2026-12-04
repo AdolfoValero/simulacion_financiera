@@ -1,4 +1,4 @@
-name: Simulacion_financiera
+name: Simulacion_financieraV1
 
 services:
 
@@ -56,15 +56,23 @@ services:
     container_name: nodo_spark
     hostname: spark-etl
     user: root # Necesario para que el script de inicio pueda configurar el sudo
+    networks:
+      - default
+      - bi-net      
     ports:
-      - "8888:8888"
+      - "8890:8888"
       - "10000:10000"
     environment:
       - JUPYTER_TOKEN=admin
       - GRANT_SUDO=yes # <--- ESTO LE DA PODERES A JOVYAN
+      - PHASE05_CLIENTES_PATH=s3a://datalake/bronze/clientes
+      - PHASE05_HISTORIAL_PATH=s3a://datalake/bronze/historial
+      - PHASE05_OUTPUT_PATH=s3a://datalake/silver/analisis/clientes_scoring
+      - PHASE05_CLUSTER_INPUT=/home/data/processed/MatrizHibrida.csv
+      - PHASE05_CLUSTER_OUTPUT=/home/data/processed/Matriz_hdbscan.parquet
     volumes:
       - D:/DATOS/SimulacionFinanciera:/home/jovyan/data
-      - D:/DATOS/SimulacionFinanciera/warehouse:/warehouse # <- AGREGAR ESTA LÍNEA
+      - D:/DATOS/SimulacionFinanciera:/home/data
       - ./src:/home/jovyan/src
       - ./scripts:/home/jovyan/scripts
       - ./spark/spark-defaults.conf:/usr/local/spark/conf/spark-defaults.conf:ro
@@ -73,12 +81,19 @@ services:
         condition: service_healthy
       kafka:
         condition: service_started
+    deploy:
+      resources:
+        limits:
+          memory: 16G # Límite máximo absoluto que Docker le permitirá usar.
+        reservations:
+          memory: 4G  # Memoria que Docker apartará exclusivamente para él al arrancar.
     healthcheck:
       test: ["CMD-SHELL", "nc -z localhost 8888 || exit 1"]
       interval: 15s
       timeout: 10s
       retries: 8
     restart: unless-stopped
+
 
 
   # ==========================================================
@@ -89,22 +104,39 @@ services:
       context: ./entorno_entrenamiento
       dockerfile: Dockerfile
     container_name: nodo_entrenamiento
+    
+    # ¡CRÍTICO! Conectar a las redes para que pueda ver a MinIO y a Hive
+    networks:
+      - default
+      - bi-net      
     ports:
       - "8889:8888"
     environment:
-      - JUPYTER_TOKEN=admin
+      - JUPYTER_TOKEN=admin 
+      # ====================================================
+      # ¡LAS LLAVES MAESTRAS TATUADAS EN EL CONTENEDOR!
+      # ====================================================
+      - AWS_ACCESS_KEY_ID=admin_s3
+      - AWS_SECRET_ACCESS_KEY=password_s3_seguro
+      - AWS_REGION=us-east-1     
     volumes:
-      - D:/DATOS/SimulacionFinanciera/warehouse:/warehouse # <- AGREGAR ESTA LÍNEA
       - ./src:/workspace/src
       - ./scripts:/workspace/scripts
+    depends_on:
+      hive_metastore:
+        condition: service_healthy
     deploy:
       resources:
+      # ¡EL NUEVO LÍMITE DE MEMORIA!
+        limits:
+          memory: 16G 
         reservations:
+          memory: 8G
+        # ¡LA TARJETA GRÁFICA SE QUEDA INTACTA!
           devices:
             - driver: nvidia
               count: all
               capabilities: [gpu]
-
 
   # ==========================================================
   # 4. INFERENCIA EN PRODUCCIÓN (Python Ligero)
@@ -139,12 +171,24 @@ services:
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
-      KAFKA_LOG_RETENTION_HOURS: 24
-      KAFKA_LOG_RETENTION_BYTES: 10737418240
-      CLUSTER_ID: "MkU3OEVBNTcwNTJENDM2Qk"
+      KAFKA_LOG_RETENTION_HOURS: 168
+      KAFKA_LOG_RETENTION_BYTES: 32212254720
+      CLUSTER_ID: "MkU3OEVBNTcwNTJENDM2Qk"      
+      # 1. LIMITAMOS LA MEMORIA DE LA APLICACIÓN (JVM) A 1GB
+      KAFKA_HEAP_OPTS: "-Xmx2G -Xms2G"
+      # (Opcional) Si quisieras forzar a Kafka a vaciar al disco cada X mensajes, 
+      # usarías esto, PERO EL PLAN MALVADO ES DEJAR QUE LINUX LO HAGA. 
+      # Así que lo dejamos comentado por seguridad.
+      # KAFKA_LOG_FLUSH_INTERVAL_MESSAGES: 10000 
     volumes:
       - D:/DATOS/SimulacionFinanciera/kafka_data:/tmp/kraft-kafka-logs
-
+    # 2. LIMITAMOS LA MEMORIA TOTAL DEL CONTENEDOR (Docker)
+    deploy:
+      resources:
+        limits:
+          memory: 4G # Máximo absoluto que Docker le dará a este contenedor
+        reservations:
+          memory: 1G # Memoria garantizada al arrancar
 
   # ==========================================================
   # 6. HIVE STANDALONE METASTORE
@@ -259,6 +303,99 @@ services:
       trino:
         condition: service_healthy
     restart: unless-stopped
+
+  # ==========================================================
+  # 10. AKHQ (Interfaz Gráfica para Kafka)
+  # ==========================================================
+  akhq:
+    image: tchiotludo/akhq:latest
+    container_name: akhq_ui
+    ports:
+      - "8081:8080"
+    environment:
+      AKHQ_CONFIGURATION: |
+        akhq:
+          connections:
+            cluster-principal:
+              properties:
+                bootstrap.servers: "kafka:9092"
+    depends_on:
+      - kafka
+
+
+# ==========================================================
+  # 11. ALMACENAMIENTO DE OBJETOS (S3 Local - MinIO)
+  # ==========================================================
+  minio:
+    image: minio/minio:latest
+    container_name: nodo_minio
+    ports:
+      - "9000:9000" # Puerto de la API compatible con S3
+      - "9001:9001" # Puerto de la Interfaz Gráfica (Consola)
+    environment:
+      - MINIO_ROOT_USER=admin_s3
+      - MINIO_ROOT_PASSWORD=password_s3_seguro
+    volumes:
+      - D:/DATOS/SimulacionFinanciera/warehouse:/warehouse
+    command: server /warehouse --console-address ":9001"
+    networks:
+      default:
+        aliases:
+          - s3.local # Alias de red interno
+      bi-net:
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # ==========================================================
+  # 12. INICIALIZADOR DE BUCKETS S3
+  # ==========================================================
+  minio_init:
+    image: minio/mc:latest
+    container_name: nodo_minio_init
+    networks:
+      - default
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      echo 'Conectando a MinIO...';
+      /usr/bin/mc alias set simulacions3 http://minio:9000 admin_s3 password_s3_seguro;
+      echo 'Creando bucket datalake...';
+      /usr/bin/mc mb simulacions3/datalake --ignore-existing;
+      echo 'Configuración terminada.';
+      exit 0;
+      "
+
+  # ==========================================================
+  # 13. MEMORIA VECTORIAL PARA GenAI (Qdrant)
+  # ==========================================================
+  qdrant:
+    image: qdrant/qdrant:latest
+    build:
+      context: ./entorno_qdrant
+      dockerfile: Dockerfile
+    container_name: nodo_qdrant
+    networks:
+      - default
+      - bi-net
+    ports:
+      - "6333:6333" # Puerto para la API REST (Para Python)
+      - "6334:6334" # Puerto para gRPC (Hipervelocidad)
+    volumes:
+      # Guardamos los vectores en tu disco físico para que no se borren
+      - D:/DATOS/SimulacionFinanciera/qdrant_data:/qdrant/storage
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:6333/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
 
 
 # ==========================================================

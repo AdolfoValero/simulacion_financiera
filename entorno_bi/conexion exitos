@@ -1,0 +1,14 @@
+hive://anonymous@spark-etl:10000/default?auth=NOSASL
+
+
+docker exec -it nodo_spark bash
+
+$SPARK_HOME/bin/beeline -u 'jdbc:hive2://localhost:10000/default;auth=noSasl' -n anonymous -e "CREATE TABLE IF NOT EXISTS clientes USING DELTA LOCATION '/home/jovyan/data/processed/DataLake/clientes';"
+
+
+$SPARK_HOME/bin/beeline -u 'jdbc:hive2://localhost:10000/default;auth=noSasl' -n anonymous -e "CREATE TABLE IF NOT EXISTS historiales USING DELTA LOCATION '/home/jovyan/data/processed/DataLake/historial';"
+
+
+$SPARK_HOME/bin/beeline -u 'jdbc:hive2://localhost:10000/default;auth=noSasl' -n anonymous -e "SHOW TABLES;"
+
+exit

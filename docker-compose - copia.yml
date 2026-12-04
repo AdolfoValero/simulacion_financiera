@@ -1,0 +1,105 @@
+name: Simulacion_financiera
+
+services:
+  # ---------------------------------------------------------
+  # 1. GENERADOR DE DATOS (R)
+  # ---------------------------------------------------------
+  r_streaming:
+    build: 
+      context: ./entorno_r
+      dockerfile: Dockerfile
+    container_name: nodo_r
+    ports:
+      - "8787:8787"
+    environment:
+    volumes:
+    depends_on:
+      - kafka
+
+  # ---------------------------------------------------------
+  # 2. MOTOR ETL Y DATA LAKE (PySpark)
+  # ---------------------------------------------------------
+  spark_etl:
+    build: 
+      context: ./entorno_pyspark
+      dockerfile: Dockerfile
+    container_name: nodo_spark
+    ports:
+      - "8888:8888"   # Interfaz Jupyter
+      - "10000:10000" # NUEVO: Puerto para el Thrift JDBC/ODBC Server (Conexión Metabase)
+    environment:
+    volumes:
+      - ./data:/home/jovyan/data
+    depends_on:
+      - kafka
+
+  # ---------------------------------------------------------
+  # 3. ENTRENAMIENTO ML/DL (Python + NVIDIA GPU)
+  # ---------------------------------------------------------
+  ml_training:
+    build: 
+      context: ./entorno_entrenamiento
+      dockerfile: Dockerfile
+    container_name: nodo_entrenamiento
+    ports:
+      - "8889:8888"   # Interfaz Jupyter
+    environment:
+    volumes:
+      - ./data:/home/jovyan/data
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    depends_on:
+      - spark_etl
+
+  # ---------------------------------------------------------
+  # 4. INFERENCIA EN PRODUCCIÓN (Python Ligero)
+  # ---------------------------------------------------------
+  ml_produccion:
+    build: 
+      context: ./entorno_produccion
+      dockerfile: Dockerfile
+    container_name: nodo_produccion
+    ports:
+      - "8000:8000"   # Puerto de la API REST
+    volumes:
+    depends_on:
+      - kafka
+      - ml_training
+
+
+  # ---------------------------------------------------------
+  # 5. ALMACENAMIENTO Y BUFFER DE MENSAJES (Apache Kafka Oficial)
+  # ---------------------------------------------------------
+  kafka:
+    image: apache/kafka:latest
+    container_name: nodo_kafka
+    ports:
+      - "9092:9092"
+    environment:
+    volumes:
+      # La ruta oficial donde guarda los datos internamente es distinta a la de Bitnami
+
+  # ---------------------------------------------------------
+  # 6. SERVIDOR DE BUSINESS INTELLIGENCE (Metabase)
+  # ---------------------------------------------------------
+  bi_metabase:
+    image: metabase/metabase:v0.49.3
+    container_name: nodo_bi_metabase
+    ports:
+      - "3000:3000"
+    environment:
+    volumes:
+    restart: always
+    depends_on:
+      - spark_etl
+
+
+
+
+
+

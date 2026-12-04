@@ -55,4 +55,26 @@
     <value>thrift://0.0.0.0:9083</value>
   </property>
 
+
+  <property>
+        <name>fs.s3a.endpoint</name>
+        <value>http://minio:9000</value>
+  </property>
+  <property>
+        <name>fs.s3a.access.key</name>
+        <value>admin_s3</value>
+  </property>
+  <property>
+        <name>fs.s3a.secret.key</name>
+        <value>password_s3_seguro</value>
+  </property>
+  <property>
+        <name>fs.s3a.path.style.access</name>
+        <value>true</value>
+  </property>
+  <property>
+        <name>fs.s3a.connection.ssl.enabled</name>
+        <value>false</value>
+  </property>
+
 </configuration>
